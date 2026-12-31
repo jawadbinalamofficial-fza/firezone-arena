@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#000000">
+<script>try{var t=localStorage.getItem("thbd-admin-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t)}catch(e){}</script>
+<script>try{var n=localStorage.getItem("thbd-admin-appname");if(n)document.title=n+" \u2014 Admin";document.documentElement.classList.add("nm-wait");setTimeout(function(){document.documentElement.classList.remove("nm-wait")},2500)}catch(e){}</script>
+<title>Admin Panel</title>
+<link rel="stylesheet" href="css/admin.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#000000">
+</head>
+<body>
+
+<!-- ============ LOADING ============ -->
+<div id="loadingView" class="center-screen"><p class="loading">LOADING...</p></div>
+
+<!-- ============ LOGIN ============ -->
+<div id="loginView" class="center-screen" hidden>
+  <div class="login-card">
+    <div class="login-top"><button type="button" class="theme-btn" aria-label="Change theme"></button></div>
+    <div class="logo">
+      <svg viewBox="0 0 24 24"><path d="M3 18h18M4 18 3 8l5 4 4-7 4 7 5-4-1 10"/></svg>
+    </div>
+    <h1>ADMIN LOGIN</h1>
+    <p class="muted"><span class="app-name">Tournament App</span> Admin Panel</p>
+
+    <form id="loginForm" novalidate>
+      <label for="loginEmail">Email</label>
+      <input type="email" id="loginEmail" autocomplete="username" placeholder="Admin email">
+
+      <label for="loginPassword">Password</label>
+      <div class="pass-box">
+        <input type="password" id="loginPassword" autocomplete="current-password" placeholder="Password">
+        <button type="button" class="eye-btn" id="eyeBtn" aria-label="Show password">
+          <svg class="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+          <svg class="i-eye-off" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 5.1A10 10 0 0 1 12 5c6.4 0 10 7 10 7a17 17 0 0 1-3.2 4M6.5 6.5C3.8 8.2 2 12 2 12s3.6 7 10 7a9.7 9.7 0 0 0 4.2-.9M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+        </button>
+      </div>
+
+      <p class="form-error" id="loginError" role="alert"></p>
+      <button type="submit" class="btn solid wide" id="loginButton">LOGIN</button>
+    </form>
+  </div>
+</div>
+
+<!-- ============ APP ============ -->
+<div id="appView" hidden>
+  <header class="top">
+    <div class="wrap top-in">
+      <h1><span class="app-name">Tournament App</span> <span class="tag">ADMIN</span></h1>
+      <div class="top-actions">
+        <button type="button" class="theme-btn" aria-label="Change theme"></button>
+        <button type="button" class="btn solid" id="logoutBtn">LOGOUT</button>
+      </div>
+    </div>
+    <div class="wrap" id="backBar" hidden>
+      <div class="back-bar">
+        <button type="button" class="btn" data-action="goHome">&larr; MENU</button>
+        <strong id="backTitle"></strong>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+
+    <!-- HOME (বক্স মেনু) -->
+    <section id="view-home">
+      <div class="tilegrid" id="homeGrid">
+        <button class="tile" data-key="requests" data-view="requests" data-perm="reqAddOk,reqAddNo,reqWdOk,reqWdNo,reqHide"><svg viewBox="0 0 24 24"><path d="M7 7h12l-3-3M17 17H5l3 3"/></svg><span>REQUESTS</span><span class="badge" id="pendingBadge" hidden>0</span></button>
+        <button class="tile" data-key="tournaments" data-view="tournaments" data-perm="tCreate,tRoom,tPlayers,tDelete"><svg viewBox="0 0 24 24"><path d="M8 4h8v5a4 4 0 0 1-8 0zM8 6H4v1a3 3 0 0 0 4 3M16 6h4v1a3 3 0 0 1-4 3M12 13v4M8 20h8"/></svg><span>TOURNAMENTS</span></button>
+        <button class="tile" data-key="players" data-view="players" data-perm="pView,pBan,pRemove,pPhoto,balance,pBadge"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg><span>PLAYERS</span></button>
+        <button class="tile" data-key="messages" data-view="messages" data-perm="mSend,mReply,mDelete"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg><span>MESSAGES</span><span class="badge" id="msgBadge" hidden>0</span></button>
+        <button class="tile" data-key="refer" data-view="refer" data-perm="pRefer"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 11l7.6-4M8.2 13l7.6 4"/></svg><span>REFER</span></button>
+        <button class="tile" data-key="leaderboard" data-view="leaderboard" data-perm="lbManage"><svg viewBox="0 0 24 24"><path d="M4 20v-7M10 20V5M16 20V9M2 20h20"/></svg><span>LEADERBOARD</span></button>
+        <button class="tile" data-key="mods" data-view="mods" data-perm="owner"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/></svg><span>MODERATORS</span></button>
+        <button class="tile" data-key="settings" data-view="settings" data-perm="sBrand,sNotice,sPayment,sModes,sLinks,sMaint,sRefer,appText"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg><span>SETTINGS</span></button>
+        <button class="tile" data-key="logs" data-view="logs" data-perm="logs"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 9h8M8 13h8M8 17h5"/></svg><span>LOGS</span></button>
+      </div>
+      <div class="actions"><button class="btn" data-action="arrangeToggle" data-target="homeGrid">&#8645; ARRANGE</button></div>
+    </section>
+
+    <!-- REQUESTS -->
+    <section id="view-requests">
+      <div class="seg two-seg" id="reqTypes">
+        <button class="seg-btn active" data-type="add">ADD POINT <span class="badge" id="badgeAdd" hidden>0</span></button>
+        <button class="seg-btn" data-type="withdraw">WITHDRAW <span class="badge" id="badgeWd" hidden>0</span></button>
+      </div>
+      <div class="bar">
+        <input type="search" id="reqSearch" placeholder="Search: Transaction ID, নাম, ইমেইল, মোবাইল, Amount, Method..." autocomplete="off">
+      </div>
+      <div class="bar">
+        <div class="seg" id="reqFilters">
+          <button class="seg-btn active" data-filter="pending">PENDING</button>
+          <button class="seg-btn" data-filter="approved">APPROVED</button>
+          <button class="seg-btn" data-filter="rejected">REJECTED</button>
+          <button class="seg-btn" data-filter="all">ALL</button>
+          <button class="seg-btn" data-filter="hidden">HIDDEN</button>
+        </div>
+      </div>
+      <div id="reqPurgeBar" class="actions" hidden></div>
+      <div id="reqList" class="grid"></div>
+    </section>
+
+    <!-- TOURNAMENTS -->
+    <section id="view-tournaments" hidden>
+      <div class="bar">
+        <h2>Tournaments</h2>
+        <button class="btn solid" data-action="tNew">+ NEW TOURNAMENT</button>
+        <button class="btn" data-action="tDone" id="tDoneBtn" hidden>COMPLETED</button>
+      </div>
+      <div class="tilegrid" id="tModes"></div>
+      <div id="tModeBar" class="back-bar" hidden>
+        <button type="button" class="btn" data-action="tBackModes">&larr; MODES</button>
+        <strong id="tModeTitle"></strong>
+      </div>
+      <div id="tList" class="grid"></div>
+    </section>
+
+    <!-- PLAYERS -->
+    <section id="view-players" hidden>
+      <div class="bar">
+        <h2>PLAYERS <span class="muted" id="playerCount"></span></h2>
+        <button class="btn" data-action="pReload">REFRESH</button>
+        <button class="btn" data-action="badgeCat" id="badgeCatBtn" hidden>BADGES</button>
+      </div>
+      <div class="seg" id="pFilters" style="margin-bottom:12px">
+        <button class="seg-btn active" data-pf="all">ALL</button>
+        <button class="seg-btn" data-pf="banned">BANNED</button>
+        <button class="seg-btn" data-pf="hidden">HIDDEN</button>
+      </div>
+      <div id="pPurgeBar" class="actions" hidden style="margin:0 0 12px"></div>
+      <div id="pBulkBar" class="actions" hidden style="margin:0 0 12px;align-items:center;justify-content:space-between"></div>
+      <input type="search" id="playerSearch" placeholder="Search username, email or mobile">
+      <div id="pList" class="grid"></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="view-settings" hidden>
+      <div id="settingsBox"><p class="muted">Loading...</p></div>
+    </section>
+
+    <!-- LOGS -->
+    <section id="view-logs" hidden>
+      <div class="tilegrid" id="logCats"></div>
+      <div id="logBar" hidden>
+        <div class="back-bar">
+          <button type="button" class="btn" data-action="logBack">&larr; LOGS</button>
+          <strong id="logTitle"></strong>
+          <button class="btn" data-action="lReload" style="margin-left:auto">REFRESH</button>
+        </div>
+        <div id="logTools" class="actions" style="margin:0 0 12px" hidden></div>
+      </div>
+      <div id="logList"></div>
+    </section>
+
+    <!-- REFER -->
+    <section id="view-refer" hidden>
+      <div class="bar">
+        <h2>REFER <span class="muted" id="referCount"></span></h2>
+        <button class="btn" data-action="referReload">REFRESH</button>
+      </div>
+      <p class="hint" style="margin:0 0 12px">কে কাকে Refer করেছে ও নতুন প্লেয়ার কত Add Point রিকোয়েস্ট করেছে। বোনাস আপনি PLAYERS → ADJUST POINTS দিয়ে হাতে দেবেন।</p>
+      <div id="referList" class="grid"></div>
+    </section>
+
+    <!-- MESSAGES -->
+    <section id="view-messages" hidden>
+      <div class="bar">
+        <h2>MESSAGES</h2>
+        <button class="btn solid" data-action="msgNew">+ NEW MESSAGE</button>
+      </div>
+      <div id="msgList" class="grid"></div>
+    </section>
+
+    <!-- LEADERBOARD -->
+    <section id="view-leaderboard" hidden>
+      <div id="lbSwitch" class="panel"></div>
+      <div class="seg two-seg" id="lbTabs">
+        <button class="seg-btn active" data-lbtab="top">TOP PLAYERS</button>
+        <button class="seg-btn" data-lbtab="win">WINNERS</button>
+      </div>
+      <div class="bar">
+        <h2 id="lbTitle">TOP PLAYERS</h2>
+        <button class="btn solid" data-action="lbNew">+ ADD</button>
+      </div>
+      <div id="lbList" class="grid"></div>
+    </section>
+
+    <!-- MODERATORS -->
+    <section id="view-mods" hidden>
+      <div class="bar">
+        <h2>MODERATORS</h2>
+        <button class="btn solid" data-action="mNew">+ ADD MODERATOR</button>
+      </div>
+      <div id="modList" class="grid"></div>
+    </section>
+
+  </main>
+</div>
+
+<!-- MODAL & TOAST -->
+<div id="modal" class="modal" hidden><div class="modal-box" id="modalBox"></div></div>
+<div id="toast" class="toast" hidden></div>
+
+<script type="module" src="js/admin.js"></script>
+</body>
+</html>

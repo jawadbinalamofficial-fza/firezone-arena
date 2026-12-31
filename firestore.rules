@@ -1,0 +1,538 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =====================================================================
+    // helper
+    // =====================================================================
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function adminPath() {
+      return /databases/$(database)/documents/admins/$(request.auth.uid);
+    }
+
+    // Admin তালিকা: admins/{uid} ডকুমেন্ট। প্রথম Owner Firebase Console থেকে বানাতে হয়
+    // (role ফিল্ড না থাকলে Owner ধরা হয়)। Moderator যোগ করতে পারে শুধু Owner।
+    function isAdmin() {
+      return signedIn() && exists(adminPath());
+    }
+
+    function isOwner() {
+      return isAdmin() && get(adminPath()).data.get('role', 'owner') != 'moderator';
+    }
+
+    // can('requests') ইত্যাদি: Owner সব পারে; Moderator শুধু যে অনুমতি টিক দেওয়া আছে।
+    // ভাঙা (ছোট) অনুমতির বড় ভাই। পুরনো বড় অনুমতি (যেমন 'requests') থাকলে তার সব ছোট অনুমতিও পাওয়া যায়।
+    function parentOf(p) {
+      return {
+        'reqAdd': 'requests', 'reqWithdraw': 'requests', 'reqHide': 'requests',
+        'reqAddOk': 'reqAdd', 'reqAddNo': 'reqAdd', 'reqWdOk': 'reqWithdraw', 'reqWdNo': 'reqWithdraw',
+        'tCreate': 'tournaments', 'tRoom': 'tournaments', 'tPlayers': 'tournaments', 'tDelete': 'tournaments',
+        'pBadge': 'players', 'pView': 'players', 'pBan': 'players', 'pRemove': 'players', 'pPhoto': 'players', 'pRefer': 'players',
+        'sBrand': 'settings', 'sNotice': 'settings', 'sPayment': 'settings', 'sModes': 'settings',
+        'sLinks': 'settings', 'sMaint': 'settings', 'sRefer': 'settings', 'lbManage': 'settings',
+        'mSend': 'messages', 'mReply': 'messages', 'mDelete': 'messages'
+      }.get(p, p);
+    }
+
+    function can(p) {
+      return isAdmin() && (
+        get(adminPath()).data.get('role', 'owner') != 'moderator' ||
+        get(adminPath()).data.get('perms', {}).get(p, false) == true ||
+        get(adminPath()).data.get('perms', {}).get(parentOf(p), false) == true ||
+        get(adminPath()).data.get('perms', {}).get(parentOf(parentOf(p)), false) == true);
+    }
+
+    // Add Point / Withdraw — কোন ধরনের রিকোয়েস্টে সিদ্ধান্ত দেওয়ার অনুমতি আছে
+    // ok = Approve কিনা (true) নাকি Reject (false)
+    function canReqType(t, ok) {
+      return t == 'withdraw'
+        ? (ok ? can('reqWdOk') : can('reqWdNo'))
+        : (ok ? can('reqAddOk') : can('reqAddNo'));
+    }
+
+    // Settings-এর ফিল্ড অনুযায়ী অনুমতি: যে ফিল্ড বদলেছে তার অনুমতি না থাকলে কিছু বাকি থাকে
+    function sRest() {
+      let c = changed();
+      let c1 = can('sBrand') ? c.difference(['appName', 'colors', 'installIcon', 'installIconAdmin', 'langBtnPlayer', 'langBtnAdmin', 'installPopupPlayer', 'installPopupAdmin', 'themeBtnOn', 'logoUrl', 'nameSize', 'logoSize', 'logoShape'].toSet()) : c;
+      let c2 = can('sLinks') ? c1.difference(['supportUrl', 'loginTutorialVideoUrl', 'registerTutorialVideoUrl', 'tutorialVideoUrl', 'privacyUrl', 'termsUrl', 'communityLinks', 'telegram', 'loginTutBtnOn', 'registerTutBtnOn', 'tutVideos'].toSet()) : c1;
+      let c3 = can('sMaint') ? c2.difference(['maintenance', 'maintenanceText', 'forceUpdate', 'minVersion', 'updateUrl', 'updateText'].toSet()) : c2;
+      let c4 = can('sRefer') ? c3.difference(['referOn', 'referText', 'referUrl'].toSet()) : c3;
+      let c5 = can('sNotice') ? c4.difference(['developerUrl', 'noticeText', 'noticeOn', 'totalBoxOn', 'tutorialText', 'rulesText', 'popup', 'rulesTutSwap'].toSet()) : c4;
+      let c6 = can('sModes') ? c5.difference(['gameModes'].toSet()) : c5;
+      let c7 = can('sPayment') ? c6.difference(['addMiniNotice', 'withdrawMiniNotice', 'paymentMethods', 'payImgW', 'payImgH', 'payCols'].toSet()) : c6;
+      let c8 = can('lbManage') ? c7.difference(['leaderboardOn'].toSet()) : c7;
+      let c9 = can('pBadge') ? c8.difference(['badges', 'badgeBW', 'badgeSize'].toSet()) : c8;
+      let c10 = can('tCreate') ? c9.difference(['tTemplates'].toSet()) : c9;
+      return c10;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function tournamentOf(tid) {
+      return get(/databases/$(database)/documents/tournaments/$(tid)).data;
+    }
+
+    function joinPath(tid, uid) {
+      return /databases/$(database)/documents/joins/$(tid + '_' + uid);
+    }
+
+    // Admin Panel-এর Maintenance সুইচ চালু থাকলে নতুন Join/Add Point/Withdraw বন্ধ
+    function maintOff() {
+      let p = /databases/$(database)/documents/settings/public;
+      return !exists(p) || get(p).data.get('maintenance', false) != true;
+    }
+
+    // Refer সিস্টেম চালু আছে কিনা (settings/public.referOn)
+    function referOn() {
+      let p = /databases/$(database)/documents/settings/public;
+      return exists(p) && get(p).data.get('referOn', false) == true;
+    }
+
+    // টুর্নামেন্টের startAt (Timestamp) পার হয়ে গেলে নতুন Join বন্ধ। startAt না থাকলে এই শর্ত নেই।
+    function beforeStart(t) {
+      return t.get('startAt', null) == null || request.time < t.startAt;
+    }
+
+    function likePath(pid) {
+      return /databases/$(database)/documents/topPlayers/$(pid)/likes/$(request.auth.uid);
+    }
+
+    // Reply চালু (replyAllowed) থাকা মেসেজে, যেটা সবার বা এই প্লেয়ারের
+    function replyOk(nid, uid) {
+      let n = get(/databases/$(database)/documents/notifications/$(nid)).data;
+      return n.replyAllowed == true && (n.to == 'all' || n.to == uid);
+    }
+
+    // Ban করা প্লেয়ার (users/{uid}.banned == true) Join, Add Point, Withdraw বা Room ID দেখা কিছুই পারে না
+    function notBanned(uid) {
+      return get(userPath(uid)).data.get('banned', false) != true;
+    }
+
+    // কোন ফিল্ডগুলো বদলেছে (ডকুমেন্ট নতুন হলে সব ফিল্ড)
+    function changed() {
+      return resource == null
+        ? request.resource.data.keys().toSet()
+        : request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    // ---------- Type ও IGN ----------
+    // SOLO=1, DUO=2, "N VS N" (N = 1 থেকে 10) = N। যেমন: 1 VS 1=1, 2 VS 2=2, 6 VS 6=6
+    function ignNeeded(type) {
+      let s = type.lower();
+      return s == 'duo' ? 2
+           : s.matches('^([1-9]|10) vs ([1-9]|10)$') ? int(s.split(' ')[0])
+           : 1;
+    }
+
+    function nm(l, i, n) {
+      return n <= i || (l[i] is string && l[i].size() > 0 && l[i].size() <= 30);
+    }
+    function nm3(l, i, n) {
+      return nm(l, i, n) && nm(l, i + 1, n) && nm(l, i + 2, n);
+    }
+    function okIgn(l, n) {
+      return l is list && l.size() == n &&
+        nm3(l, 0, n) && nm3(l, 3, n) && nm3(l, 6, n) && nm(l, 9, n);
+    }
+
+    // টুর্নামেন্টে Team Name সুইচ ON থাকলে Join-এ teamName (২-৩০ অক্ষর) বাধ্যতামূলক, OFF থাকলে থাকা চলবে না
+    function teamOk(d, t) {
+      return t.get('teamName', false) == true
+        ? (d.keys().hasAll(['teamName']) && d.teamName is string &&
+           d.teamName.size() >= 2 && d.teamName.size() <= 30)
+        : !d.keys().hasAny(['teamName']);
+    }
+
+    // Join রেকর্ডের সব শর্ত (ডাটাবেজ থেকে একবারই পড়ে)
+    function joinOk(d, jid) {
+      let uid = request.auth.uid;
+      let t = tournamentOf(d.tournamentId);
+      let before = get(userPath(uid)).data;
+      let after = getAfter(userPath(uid)).data;
+      return before.get('banned', false) != true &&
+        (maintOff() || isAdmin()) &&
+        beforeStart(t) &&
+        d.keys().hasOnly(['uid', 'tournamentId', 'ign', 'fee', 'createdAt', 'teamName', 'badge']) &&
+        d.keys().hasAll(['uid', 'tournamentId', 'ign', 'fee', 'createdAt']) &&
+        d.uid == uid &&
+        d.tournamentId is string &&
+        jid == d.tournamentId + '_' + uid &&
+        d.createdAt == request.time &&
+        t.status == 'upcoming' &&
+        t.get('active', true) == true &&
+        d.fee == t.fee &&
+        okIgn(d.ign, ignNeeded(t.type)) &&
+        teamOk(d, t) &&
+        (!d.keys().hasAny(['badge']) || (d.badge is string && d.badge == before.get('badge', ''))) &&
+        after.credits == before.credits - d.fee &&
+        after.credits >= 0;
+    }
+
+    // Moderator Approve করলে ব্যালেন্স ঠিক রিকোয়েস্টের Amount পরিমাণ বদলাতে হবে
+    // (Owner-এর জন্য এই শর্ত নেই)
+    function reqDecisionOk(uid) {
+      let rid = request.resource.data.lastReq;
+      let rp = /databases/$(database)/documents/walletRequests/$(rid);
+      let b = get(rp).data;
+      let a = getAfter(rp).data;
+      return rid is string && canReqType(b.type, true) &&
+        b.uid == uid && b.status == 'pending' && a.status == 'approved' &&
+        request.resource.data.credits ==
+          (b.type == 'withdraw' ? resource.data.credits - b.amount : resource.data.credits + b.amount);
+    }
+
+    // =====================================================================
+    // admins (Owner Moderator বানায়; নিজের ডকুমেন্ট নিজে বদলাতে পারে না)
+    // =====================================================================
+    match /admins/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isOwner());
+      allow list: if isOwner();
+      allow create: if isOwner() && request.auth.uid != uid &&
+        request.resource.data.keys().hasOnly(['role', 'name', 'perms', 'createdAt']) &&
+        request.resource.data.role == 'moderator' &&
+        request.resource.data.name is string && request.resource.data.name.size() <= 40 &&
+        request.resource.data.perms is map;
+      allow update: if isOwner() && request.auth.uid != uid &&
+        resource.data.get('role', 'owner') == 'moderator' &&
+        request.resource.data.keys().hasOnly(['role', 'name', 'perms', 'createdAt']) &&
+        request.resource.data.role == 'moderator' &&
+        request.resource.data.perms is map;
+      allow delete: if isOwner() && request.auth.uid != uid &&
+        resource.data.get('role', 'owner') == 'moderator';
+    }
+
+    // =====================================================================
+    // settings
+    //   settings/public : লগইন ছাড়াও পড়া যায় (Support লিংক, Maintenance, Update, লগইন পেজের লেখা)
+    //   settings/app    : লগইন করা প্লেয়ার পড়ে (Notice, Rules, Payment, Game Modes, Community, Popup, অ্যাপের লেখা)
+    // লেখা (uiText, uiTextPublic) বদলাতে 'appText' অনুমতি লাগে, বাকি সব বদলাতে 'settings' অনুমতি।
+    // =====================================================================
+    match /settings/{docId} {
+      allow read: if docId == 'public' || signedIn();
+      allow create, update:
+        if isOwner() ||
+           (can('appText') && changed().hasOnly(['uiText', 'uiTextPublic', 'adminText'])) ||
+           (!changed().hasAny(['uiText', 'uiTextPublic', 'adminText']) && sRest().size() == 0);
+      allow delete: if isOwner();
+    }
+
+    // =====================================================================
+    // usernames (Username ইউনিক রাখার জন্য)
+    // =====================================================================
+    match /usernames/{name} {
+      allow get: if signedIn();
+      allow create: if signedIn() &&
+        name.matches('^[a-z0-9_]{3,20}$') &&
+        request.resource.data.keys().hasOnly(['uid']) &&
+        (request.resource.data.uid == request.auth.uid || can('pRemove'));
+      allow update, delete: if can('pRemove');
+    }
+
+    // =====================================================================
+    // users
+    // =====================================================================
+    match /users/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+
+      // নতুন অ্যাকাউন্ট: ব্যালেন্স সবসময় 0, password কোথাও রাখা হয় না
+      allow create: if signedIn() && request.auth.uid == uid &&
+        request.resource.data.keys().hasOnly(
+          ['username', 'usernameLower', 'mobile', 'email', 'credits', 'createdAt', 'referredBy']) &&
+        request.resource.data.credits == 0 &&
+        (!request.resource.data.keys().hasAny(['referredBy']) ||
+          (referOn() && request.resource.data.referredBy is string &&
+           request.resource.data.referredBy != uid &&
+           exists(userPath(request.resource.data.referredBy)))) &&
+        request.resource.data.username is string &&
+        request.resource.data.username.matches('^[A-Za-z0-9_]{3,20}$') &&
+        request.resource.data.usernameLower == request.resource.data.username.lower() &&
+        request.resource.data.mobile.matches('^01[3-9][0-9]{8}$') &&
+        request.resource.data.email is string &&
+        request.resource.data.createdAt == request.time &&
+        getAfter(/databases/$(database)/documents/usernames/$(request.resource.data.usernameLower)).data.uid == request.auth.uid;
+
+      allow update:
+        // Owner সব পারে
+        if isOwner() ||
+        // Moderator: Ban/Unban ও Remove/Restore ('players' অনুমতি)
+        (can('pBan') && changed().hasOnly(['banned', 'banReason', 'bannedAt'])) ||
+        (can('pRemove') && changed().hasOnly(['hidden', 'hiddenAt'])) ||
+        (can('pRefer') && changed().hasOnly(['referBonusDone'])) ||
+        // Moderator: প্লেয়ারের Badge আনলক ('pBadge' অনুমতি)
+        (can('pBadge') && changed().hasOnly(['unlocked', 'badge']) &&
+          (!changed().hasAny(['unlocked']) || (request.resource.data.unlocked is list && request.resource.data.unlocked.size() <= 60)) &&
+          (!changed().hasAny(['badge']) || (request.resource.data.badge is string && request.resource.data.badge.size() <= 40))) ||
+        // প্লেয়ার নিজের আনলক করা Badge পরতে/খুলতে পারে
+        (signedIn() && request.auth.uid == uid &&
+          resource.data.get('banned', false) != true &&
+          changed().hasOnly(['badge']) &&
+          request.resource.data.badge is string && request.resource.data.badge.size() <= 40 &&
+          (request.resource.data.badge == '' || request.resource.data.badge in resource.data.get('unlocked', []))) ||
+        (can('pPhoto') && changed().hasOnly(['photo']) &&
+          request.resource.data.photo is string && request.resource.data.photo.size() < 120000) ||
+        // Moderator: হাতে ব্যালেন্স সমন্বয় ('balance' অনুমতি)
+        (can('balance') && changed().hasOnly(['credits'])) ||
+        // Moderator: Join বাতিল করে রিফান্ড ('tPlayers' অনুমতি)
+        (can('tPlayers') && changed().hasOnly(['credits'])) ||
+        // Moderator: Request Approve (ঠিক Amount পরিমাণ বদলাতে হবে)
+        ((can('reqAddOk') || can('reqWdOk')) && changed().hasOnly(['credits', 'lastReq']) && reqDecisionOk(uid)) ||
+        // প্লেয়ার নিজের পুরনো মেসেজ সরাতে পারে (শুধু নিজের তালিকা)
+        (signedIn() && request.auth.uid == uid &&
+          changed().hasOnly(['dismissed']) &&
+          request.resource.data.dismissed is list && request.resource.data.dismissed.size() <= 300) ||
+        // প্লেয়ার নিজের ছবি বদলাতে পারে (ছোট base64 ছবি, ব্যান না থাকলে)
+        (signedIn() && request.auth.uid == uid &&
+          resource.data.get('banned', false) != true &&
+          changed().hasOnly(['photo']) &&
+          request.resource.data.photo is string &&
+          request.resource.data.photo.size() < 120000) ||
+        // প্লেয়ার শুধু Join-এর সময় নিজের ব্যালেন্স থেকে ঠিক এন্ট্রি ফি পরিমাণ কমাতে পারে
+        (signedIn() && request.auth.uid == uid &&
+          resource.data.get('banned', false) != true &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['credits', 'lastJoin']) &&
+          request.resource.data.lastJoin is string &&
+          !exists(joinPath(request.resource.data.lastJoin, uid)) &&
+          existsAfter(joinPath(request.resource.data.lastJoin, uid)) &&
+          request.resource.data.credits >= 0 &&
+          request.resource.data.credits == resource.data.credits - tournamentOf(request.resource.data.lastJoin).fee);
+
+      // স্থায়ী মোছা: শুধু Owner, এবং শুধু REMOVE করা (hidden) প্লেয়ার
+      allow delete: if isOwner() && resource.data.get('hidden', false) == true;
+    }
+
+    // =====================================================================
+    // tournaments
+    // =====================================================================
+    match /tournaments/{tid} {
+      allow read: if signedIn();
+      allow create: if can('tCreate');
+      allow delete: if can('tDelete');
+
+      // প্লেয়ার শুধু joinedCount এক বাড়াতে পারে (Slot খালি থাকলে, নিজের Join সহ)
+      allow update: if can('tCreate') || can('tPlayers') || (
+        signedIn() && notBanned(request.auth.uid) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['joinedCount']) &&
+        request.resource.data.joinedCount == resource.data.joinedCount + 1 &&
+        resource.data.joinedCount < resource.data.slots &&
+        resource.data.status == 'upcoming' &&
+        resource.data.get('active', true) == true &&
+        (resource.data.get('startAt', null) == null || request.time < resource.data.startAt) &&
+        !exists(joinPath(tid, request.auth.uid)) &&
+        existsAfter(joinPath(tid, request.auth.uid))
+      );
+
+      // Room ID/Password: শুধু যে প্লেয়ার Join করেছে (এবং Ban নয়) সে-ই দেখতে পারবে
+      match /private/{docId} {
+        allow read: if isAdmin() || (signedIn() && exists(joinPath(tid, request.auth.uid)) && notBanned(request.auth.uid));
+        allow write: if can('tRoom');
+      }
+    }
+
+    // =====================================================================
+    // joins
+    // =====================================================================
+    match /joins/{jid} {
+      // নিজের Join, Admin, অথবা একই ম্যাচে Join করা অন্য প্লেয়ার (MY MATCHES-এর প্লেয়ার তালিকা: Badge + IGN)
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin() ||
+        (exists(joinPath(resource.data.tournamentId, request.auth.uid)) && notBanned(request.auth.uid)));
+
+      // Join = রেকর্ড + ঠিক ফি কাটা + joinedCount+1 (একই batch-এ)। Document ID নির্দিষ্ট,
+      // তাই একই টুর্নামেন্টে দ্বিতীয়বার Join করা যায় না।
+      allow create: if signedIn() && joinOk(request.resource.data, jid);
+
+      allow update, delete: if can('tPlayers');
+    }
+
+    // =====================================================================
+    // walletRequests (Add Point / Withdraw)
+    // =====================================================================
+    match /walletRequests/{rid} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+
+      // প্লেয়ার শুধু তৈরি করতে পারে (status সবসময় pending)। edit/cancel/delete নেই।
+      allow create: if signedIn() && notBanned(request.auth.uid) && (maintOff() || isAdmin()) &&
+        request.resource.data.keys().hasOnly(
+          ['uid', 'type', 'method', 'amount', 'mobile', 'transactionId',
+           'status', 'adminFeedback', 'reviewedAt', 'createdAt']) &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.adminFeedback == '' &&
+        request.resource.data.reviewedAt == null &&
+        request.resource.data.createdAt == request.time &&
+        request.resource.data.method in ['bKash', 'Nagad', 'Rocket', 'Upay'] &&
+        request.resource.data.amount is int &&
+        request.resource.data.amount > 0 &&
+        request.resource.data.amount <= 50000 &&
+        // একটা Pending থাকলে নতুন রিকোয়েস্ট নয়
+        !exists(/databases/$(database)/documents/pendingLocks/$(request.auth.uid)) &&
+        existsAfter(/databases/$(database)/documents/pendingLocks/$(request.auth.uid)) &&
+        (
+          (request.resource.data.type == 'add' &&
+            request.resource.data.transactionId is string &&
+            request.resource.data.transactionId.size() >= 4 &&
+            request.resource.data.transactionId.size() <= 40 &&
+            request.resource.data.transactionId.matches('^[A-Za-z0-9_-]+$') &&
+            // Admin আগে Approve করেছে এমন Transaction ID দ্বিতীয়বার নেওয়া যাবে না
+            !exists(/databases/$(database)/documents/usedTransactions/$(request.resource.data.transactionId.lower())) &&
+            request.resource.data.mobile == '')
+          ||
+          (request.resource.data.type == 'withdraw' &&
+            request.resource.data.transactionId == '' &&
+            request.resource.data.mobile.matches('^01[3-9][0-9]{8}$') &&
+            request.resource.data.amount <=
+              get(userPath(request.auth.uid)).data.credits)
+        );
+
+      // status, adminFeedback, reviewedAt, reviewedBy এবং Hide-এর ফ্ল্যাগ শুধু Admin বদলাতে পারবে
+      allow update:
+        if (can('reqHide') && changed().hasOnly(['hiddenByAdmin', 'hiddenFromPlayer'])) ||
+           (request.resource.data.status in ['approved', 'rejected'] && canReqType(resource.data.type, request.resource.data.status == 'approved') && changed().hasOnly(['status', 'adminFeedback', 'reviewedAt', 'reviewedBy']));
+      allow delete: if isOwner();
+    }
+
+    // =====================================================================
+    // usedTransactions (Approve হওয়া Transaction ID; ছোট হাতের অক্ষরে ডকুমেন্ট ID)
+    // =====================================================================
+    match /usedTransactions/{tid} {
+      allow get: if signedIn();
+      allow list: if isAdmin();
+      allow create, update, delete: if can('reqAdd');
+    }
+
+    // =====================================================================
+    // pendingLocks (এক সময়ে একটাই Pending)
+    // =====================================================================
+    match /pendingLocks/{uid} {
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if signedIn() && request.auth.uid == uid &&
+        request.resource.data.keys().hasOnly(['uid', 'requestId']) &&
+        request.resource.data.uid == request.auth.uid &&
+        request.resource.data.requestId is string;
+      allow update, delete: if can('reqAdd') || can('reqWithdraw') || can('pBan') || can('pRemove');
+    }
+
+    // =====================================================================
+    // pointAdjustments (Admin-এর হাতে বাড়ানো/কমানো ও রিফান্ড; প্লেয়ার নিজেরটা শুধু পড়তে পারে)
+    // Admin "প্লেয়ারকে দেখান" টিক দিলে তবেই এখানে লেখা হয়।
+    // =====================================================================
+    match /pointAdjustments/{aid} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if isAdmin() && (can('balance') || can('tPlayers')) &&
+        request.resource.data.by == request.auth.uid;
+      allow update: if (can('reqHide') || can('balance')) &&
+        changed().hasOnly(['hiddenFromPlayer', 'hiddenByAdmin']);
+      allow delete: if isOwner();
+    }
+
+    // =====================================================================
+    // adminLogs (কে কী করেছে: লেখা হয়ে গেলে বদলানো বা মোছা যায় না)
+    // =====================================================================
+    match /adminLogs/{logId} {
+      allow read: if can('logs');
+      allow create: if isAdmin() && request.resource.data.by == request.auth.uid;
+      // শুধু Owner: Hide (hidden ফ্ল্যাগ) বা স্থায়ীভাবে মোছা
+      allow update: if isOwner() && changed().hasOnly(['hidden']);
+      allow delete: if isOwner();
+    }
+
+    // =====================================================================
+    // notifications (Admin-এর মেসেজ: to = 'all' বা একজন প্লেয়ারের uid)
+    //   kind: 'msg' সাধারণ, 'room' Room ID/Password, 'request' Add Point/Withdraw সিদ্ধান্ত
+    // =====================================================================
+    match /notifications/{nid} {
+      allow read: if signedIn() &&
+        (resource.data.to == 'all' || resource.data.to == request.auth.uid || isAdmin());
+      allow create: if isAdmin() && request.resource.data.by == request.auth.uid &&
+        request.resource.data.keys().hasOnly(
+          ['to', 'title', 'text', 'kind', 'replyAllowed', 'roomId', 'roomPassword',
+           'tournamentId', 'by', 'byName', 'createdAt', 'expiresAt']) &&
+        request.resource.data.keys().hasAll(
+          ['to', 'title', 'text', 'kind', 'replyAllowed', 'by', 'createdAt']) &&
+        request.resource.data.to is string &&
+        request.resource.data.title is string && request.resource.data.title.size() <= 80 &&
+        request.resource.data.text is string && request.resource.data.text.size() <= 1000 &&
+        request.resource.data.kind in ['msg', 'room', 'request'] &&
+        request.resource.data.replyAllowed is bool &&
+        request.resource.data.createdAt == request.time &&
+        (!request.resource.data.keys().hasAny(['expiresAt']) || request.resource.data.expiresAt is timestamp) &&
+        ((request.resource.data.kind == 'msg' && can('mSend')) ||
+          (request.resource.data.kind == 'room' && can('tRoom')) ||
+          (request.resource.data.kind == 'request' && (can('reqAdd') || can('reqWithdraw'))));
+      allow update: if can('mSend') && changed().hasOnly(['replyAllowed']);
+      allow delete: if can('mDelete');
+    }
+
+    // =====================================================================
+    // msgReplies (মেসেজের Reply; uid = যে প্লেয়ারের সাথে কথা, from = 'player' বা 'admin')
+    // প্লেয়ার শুধু Reply চালু থাকা মেসেজে Reply দিতে পারে; নিজে নতুন মেসেজ শুরু করতে পারে না।
+    // =====================================================================
+    match /msgReplies/{rid} {
+      allow read: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow create: if signedIn() &&
+        request.resource.data.keys().hasOnly(['nid', 'uid', 'from', 'text', 'by', 'createdAt']) &&
+        request.resource.data.keys().hasAll(['nid', 'uid', 'from', 'text', 'createdAt']) &&
+        request.resource.data.nid is string &&
+        request.resource.data.uid is string &&
+        request.resource.data.text is string &&
+        request.resource.data.text.size() >= 1 && request.resource.data.text.size() <= 500 &&
+        request.resource.data.createdAt == request.time &&
+        (
+          (request.resource.data.from == 'player' &&
+            request.resource.data.uid == request.auth.uid &&
+            !request.resource.data.keys().hasAny(['by']) &&
+            notBanned(request.auth.uid) &&
+            replyOk(request.resource.data.nid, request.auth.uid))
+          ||
+          (request.resource.data.from == 'admin' && can('mReply') &&
+            request.resource.data.by == request.auth.uid)
+        );
+      allow update: if false;
+      allow delete: if can('mDelete');
+    }
+
+    // =====================================================================
+    // topPlayers (Leaderboard-এর প্রোফাইল কার্ড; Admin 'settings' অনুমতিতে বানায়)
+    // প্লেয়ার একবারই Like দিতে পারে (likes/{নিজের uid} ডকুমেন্ট + likesCount ঠিক +1), তোলা যায় না।
+    // =====================================================================
+    match /topPlayers/{pid} {
+      allow read: if signedIn();
+      allow create, delete: if can('lbManage');
+      allow update: if can('lbManage') || (
+        signedIn() && notBanned(request.auth.uid) &&
+        changed().hasOnly(['likesCount']) &&
+        request.resource.data.likesCount == resource.data.get('likesCount', 0) + 1 &&
+        !exists(likePath(pid)) &&
+        existsAfter(likePath(pid))
+      );
+
+      match /likes/{lid} {
+        allow get: if signedIn() && (lid == request.auth.uid || isAdmin());
+        allow create: if signedIn() && lid == request.auth.uid &&
+          request.resource.data.keys().hasOnly(['uid', 'createdAt']) &&
+          request.resource.data.uid == request.auth.uid &&
+          request.resource.data.createdAt == request.time &&
+          notBanned(request.auth.uid);
+        allow update, delete: if false;
+      }
+    }
+
+    // =====================================================================
+    // winners (কে কতবার জিতেছে; Admin হাতে বসায়)
+    // =====================================================================
+    match /winners/{wid} {
+      allow read: if signedIn();
+      allow create, update, delete: if can('lbManage');
+    }
+
+    // বাকি সব বন্ধ
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

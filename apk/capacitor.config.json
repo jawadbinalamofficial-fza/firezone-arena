@@ -1,0 +1,8 @@
+{
+  "appId": "com.firezonearena.app",
+  "appName": "Fire Zone Arena",
+  "webDir": "www",
+  "backgroundColor": "#050a1c",
+  "android": { "allowMixedContent": false },
+  "server": { "androidScheme": "https" }
+}
