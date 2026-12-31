@@ -732,6 +732,8 @@ function listenPublic() {
     setVideo("tutorialEmbed", "tutorialVideoLink", "videoUnavailable", vid);
     document.querySelectorAll(".lang-btn").forEach(b => { b.hidden = pub.langBtnPlayer === false; });
     document.querySelectorAll(".theme-btn").forEach(b => { b.hidden = pub.themeBtnOn === false; });
+    try { localStorage.setItem("thbd-theme-off", pub.themeBtnOn === false ? "1" : "0"); } catch {}
+    if (pub.themeBtnOn === false && currentTheme() !== "light") applyTheme("light", false);
     $("loginTutorialBtn").hidden = pub.loginTutBtnOn === false;
     $("registerTutorialBtn").hidden = pub.registerTutBtnOn === false;
     applyBrand(pub);
@@ -1633,7 +1635,7 @@ const THEME_ICONS =
   '<svg class="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>';
 
 function currentTheme() {
-  return document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
+  return document.documentElement.getAttribute("data-theme") === "dark" ? "dark" : "light";
 }
 function applyTheme(t, save) {
   document.documentElement.setAttribute("data-theme", t);
